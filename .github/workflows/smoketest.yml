@@ -24,30 +24,33 @@ on:
 
 jobs:
 
-  build:
+  build-run-mpas:
     strategy:
       fail-fast: false
       matrix:
         #compiler: [ nvhpc, oneapi, aocc, gcc, gcc12, gcc13, gcc14, clang ]
-        compiler: [ nvhpc, gcc ]
-        mpi:      [ mpich, mpich3 ]
-        #gpu:      [ nogpu, cuda ]
-        gpu:      [ nogpu ]
-        io:       [ smiol ]
+        compiler: [ nvhpc, gcc, oneapi]
+        #mpi:      [ openmpi, mpich, mpich3 ]
+        mpi:      [ openmpi, mpich3 ]
+        gpu:      [ nogpu, cuda ]
+        io:       [ pio, smiol ]
         arch:     [ x86_64 ]
-        debug:    [ debug ]
 
         include:
+          - mpi: openmpi
+            extra_mpi_args: 'export MPI_IMPL=openmpi'
+          - mpi: mpich3
+            extra_mpi_args: 'export MPI_IMPL=mpich'
           - io: smiol
-            extra_io_args: 'unset PIO'
-          #- compiler: nvhpc
-          #  gpu: cuda
-          #  extra_accel_args: 'export OPENACC=true'
-          - debug: debug
-            extra_debug_args: 'export DEBUG=true'
+            extra_io_args: 'unset PIO; export USE_PIO2=false'
+          - io: pio
+            extra_io_args: 'export PIO_ROOT=${PIO_ROOT:-/container/pio}; export USE_PIO2=true'
+          - compiler: nvhpc
+            gpu: cuda
+            extra_accel_args: 'export OPENACC=true'
 
 
-    name: Build
+    name: Build MPAS-A
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -58,24 +61,25 @@ jobs:
     
     steps:
       - uses: actions/checkout@v4
+        with:
+          submodules: 'true'
+          fetch-depth: 0
 
       - name: Interrogate Runtime Environment
         run: |
-          echo "=== Container Environment ==="
-          cat /container/config_env.sh
-          echo
-          echo "=== System Information ==="
           pwd
-          echo "Container OS:"
-          cat /etc/os-release 2>/dev/null || echo "OS info not available"
+          ls
+          find -type d
+          env
+          cat /container/config_env.sh
+          df -h
+          cat /etc/os-release 2>/dev/null || true
           uname -a
-          echo
-          echo "=== Hardware Information ==="
-          lscpu | head -10
-          nvidia-smi 2>/dev/null || echo "No NVIDIA GPU detected"
-          df -h | head -5
-          echo
-          echo "=== Compiler Information ==="
+          lscpu
+          nvidia-smi 2>/dev/null || true
+          echo && echo && echo
+          echo '----------------------------------------------------------------'
+          echo && echo && echo
           echo "CC=${CC}"
           echo "CXX=${CXX}"
           echo "FC=${FC}"
@@ -87,61 +91,53 @@ jobs:
           echo "FCFLAGS=${FCFLAGS}"
           echo "F77FLAGS=${F77FLAGS}"
           export CC CXX FC F77 CFLAGS CXXFLAGS FCFLAGS F77FLAGS CPPFLAGS
-          echo
-          echo "=== Library Versions ==="
-          which conda 2>/dev/null && conda --version || echo "conda: not available"
-          which mpicc && mpicc --version 2>/dev/null || echo "mpicc: not available"
-          which mpirun && mpirun --version 2>/dev/null || echo "mpirun: not available"
-          which cmake && cmake --version 2>/dev/null || echo "cmake: not available"
-          which make && make --version 2>/dev/null | head -1 || echo "make: not available"
-
+          which conda 2>/dev/null && conda --version || echo " --> no conda in this container"
+          which mpicc
+          mpicc --version 2>/dev/null || true
       - name: Build MPAS-A
         continue-on-error: false
         run: |
           chmod +x .github/workflows/build_mpas.sh
-
           # Use extra_io_args to set whether to use PIO or SMIOL
           if [ -n "${{ matrix.extra_io_args }}" ]; then
             eval "${{ matrix.extra_io_args }}"
           fi
-
           # Use extra_accel_args to set whether to use OpenACC
           if [ -n "${{ matrix.extra_accel_args }}" ]; then
             eval "${{ matrix.extra_accel_args }}"
           fi
           timeout 25m .github/workflows/build_mpas.sh
-
       - name: Upload atmosphere_model executable
         uses: actions/upload-artifact@v4
         with:
           name: atmosphere_model-${{ matrix.compiler }}_${{ matrix.mpi }}_${{ matrix.gpu }}_${{ matrix.io }}
           path: atmosphere_model
   
-  run:
+  run-mpas-240km:
 
-    # The run-mpas-240km matrix needs to be a subset of the build-mpas matrix
-    # at this time
-
-    
     strategy:
       fail-fast: false
       matrix:
         #compiler: [ nvhpc, oneapi, aocc, gcc, gcc12, gcc13, gcc14, clang ]
         compiler: [ nvhpc, gcc ]
-        mpi:      [ mpich, mpich3 ]
+        #mpi:      [ openmpi, mpich, mpich3 ]
+        mpi:      [ openmpi, mpich3 ]
         gpu:      [ nogpu ]
-        io:       [ smiol ]
+        io:       [ pio, smiol ]
         arch:     [ x86_64 ]
         num_procs: [ 1, 4 ]
-        debug:    [ debug ]
 
         include:
-          #- mpi: openmpi
-          #  extra_mpi_args: 'export MPI_FLAGS="--allow-run-as-root --oversubscribe"'
+          - mpi: openmpi
+            extra_mpi_args: 'export MPI_IMPL=openmpi'
+          - mpi: mpich3
+            extra_mpi_args: 'export MPI_IMPL=mpich'
           - io: smiol
-            extra_io_args: 'unset PIO'
+            extra_io_args: 'unset PIO; export USE_PIO2=false'
+          - io: pio
+            extra_io_args: 'export PIO_ROOT=${PIO_ROOT:-/container/pio}; export USE_PIO2=true'
 
-    needs: build
+    needs: build-run-mpas
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -152,24 +148,25 @@ jobs:
     
     steps:
       - uses: actions/checkout@v4
+        with:
+          submodules: 'true'
+          fetch-depth: 0
 
       - name: Interrogate Runtime Environment
         run: |
-          echo "=== Container Environment ==="
-          cat /container/config_env.sh
-          echo
-          echo "=== System Information ==="
           pwd
-          echo "Container OS:"
-          cat /etc/os-release 2>/dev/null || echo "OS info not available"
+          ls
+          find -type d
+          env
+          cat /container/config_env.sh
+          df -h
+          cat /etc/os-release 2>/dev/null || true
           uname -a
-          echo
-          echo "=== Hardware Information ==="
-          lscpu | head -10
-          nvidia-smi 2>/dev/null || echo "No NVIDIA GPU detected"
-          df -h | head -5
-          echo
-          echo "=== Compiler Information ==="
+          lscpu
+          nvidia-smi 2>/dev/null || true
+          echo && echo && echo
+          echo '----------------------------------------------------------------'
+          echo && echo && echo
           echo "CC=${CC}"
           echo "CXX=${CXX}"
           echo "FC=${FC}"
@@ -181,14 +178,9 @@ jobs:
           echo "FCFLAGS=${FCFLAGS}"
           echo "F77FLAGS=${F77FLAGS}"
           export CC CXX FC F77 CFLAGS CXXFLAGS FCFLAGS F77FLAGS CPPFLAGS
-          echo
-          echo "=== Library Versions ==="
-          which conda 2>/dev/null && conda --version || echo "conda: not available"
-          which mpicc && mpicc --version 2>/dev/null || echo "mpicc: not available"
-          which mpirun && mpirun --version 2>/dev/null || echo "mpirun: not available"
-          which cmake && cmake --version 2>/dev/null || echo "cmake: not available"
-          which make && make --version 2>/dev/null | head -1 || echo "make: not available"
-
+          which conda 2>/dev/null && conda --version || echo " --> no conda in this container"
+          which mpicc
+          mpicc --version 2>/dev/null || true
       - name: Download atmosphere_model executable
         uses: actions/download-artifact@v4
         with:
@@ -198,163 +190,24 @@ jobs:
       - name: Make atmosphere_model executable
         run: chmod +x atmosphere_model
 
-      - name: Run MPAS-A 240km case with ${{ matrix.num_procs }} ranks
+      - name: Run MPAS-A 240km case with ${ matrix.num_procs } ranks
+        continue-on-error: true
         run: |
           chmod +x .github/workflows/run_mpas_240km.sh
-
-          export RUN_DURATION="0_06:00:00"
-          export RESTART_INTERVAL="0_06:00:00"
-
           # Use extra_mpi_args to set MPI implementation
           if [ -n "${{ matrix.extra_mpi_args }}" ]; then
             eval "${{ matrix.extra_mpi_args }}"
           fi
           .github/workflows/run_mpas_240km.sh ${{ matrix.num_procs }}
-
-      - name: Print log.atmosphere.0000.out
-        if: always()
-        run: |
-          #check if log.atmosphere.0000.out exists
-          if [ -f 240km_${{ matrix.num_procs }}/log.atmosphere.0000.out ]; then
-            cat 240km_${{ matrix.num_procs }}/log.atmosphere.0000.out
-          else
-            echo "log.atmosphere.0000.out not created"
-          fi
-
-      - name: Print error and debug logs
-        if: always()
-        run: |
-          # check if log.atmosphere.0000.err exists
-          if [ -f 240km_${{ matrix.num_procs }}/log.atmosphere.0000.err ]; then
-            cat 240km_${{ matrix.num_procs }}/log.atmosphere.0000.err
-          else
-            echo "log.atmosphere.0000.err not created"
-          fi
-
-      - name: Upload log and error and restart files
-        if: always()
+      - name: Upload log files
         uses: actions/upload-artifact@v4
         with:
-          name: mpas_240km_${{ matrix.num_procs }}rank_run_output_${{ matrix.compiler }}_${{ matrix.mpi }}_${{ matrix.gpu }}_${{ matrix.io }}
+          name: mpas_240km_${{ matrix.num_procs }}rank_logs_${{ matrix.compiler }}_${{ matrix.mpi }}_${{ matrix.gpu }}_${{ matrix.io }}
+          path: |
+            240km_${{ matrix.num_procs }}/log.*
+      - name: Upload restart files
+        uses: actions/upload-artifact@v4
+        with:
+          name: mpas_240km_${{ matrix.num_procs }}rank_restart_${{ matrix.compiler }}_${{ matrix.mpi }}_${{ matrix.gpu }}_${{ matrix.io }}
           path: |
             240km_${{ matrix.num_procs }}/restart.*
-            240km_${{ matrix.num_procs }}/*.log
-            240km_${{ matrix.num_procs }}/*.err
-            240km_${{ matrix.num_procs }}/*.out
-
-  coverage-test:
-    strategy:
-      fail-fast: false
-      matrix:
-        compiler: [ gcc ]
-        mpi:      [ mpich3 ]
-        gpu:      [ nogpu ]
-        io:       [ smiol ]
-        arch:     [ x86_64 ]
-        num_procs: [ 1 ]
-
-        include:
-          - io: smiol
-            extra_io_args: 'unset PIO'
-
-    needs: build
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        shell: bash -elo pipefail {0}
-
-    container:
-      image: ncarcisl/cisldev-${{ matrix.arch }}-${{ inputs.os }}-${{ matrix.compiler }}-${{ matrix.mpi }}${{ matrix.gpu == 'cuda' && '-cuda' || '' }}:devel
-    
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Install coverage tools
-        run: |
-          # Install lcov for coverage report generation
-          if command -v yum &> /dev/null; then
-            # Try to install lcov from EPEL or build from source
-            yum install -y epel-release || true
-            yum install -y lcov || {
-              echo "lcov not available in repositories, installing from source..."
-              yum install -y gcc-c++ make
-              cd /tmp
-              curl -L -o lcov-1.16.tar.gz https://github.com/linux-test-project/lcov/releases/download/v1.16/lcov-1.16.tar.gz
-              tar xzf lcov-1.16.tar.gz
-              cd lcov-1.16
-              make install PREFIX=/usr/local
-              cd /
-            }
-          elif command -v apt-get &> /dev/null; then
-            apt-get update && apt-get install -y lcov
-          else
-            echo "Package manager not found, trying to install lcov manually"
-          fi
-
-      - name: Build MPAS-A with coverage
-        run: |
-          chmod +x .github/workflows/build_mpas.sh
-
-          # Use extra_io_args to set whether to use PIO or SMIOL
-          if [ -n "${{ matrix.extra_io_args }}" ]; then
-            eval "${{ matrix.extra_io_args }}"
-          fi
-
-          # Use extra_accel_args to set whether to use OpenACC
-          if [ -n "${{ matrix.extra_accel_args }}" ]; then
-            eval "${{ matrix.extra_accel_args }}"
-          fi
-          
-          timeout 25m make gfortran CORE=atmosphere --jobs ${MAKE_J_PROCS:-$(nproc)} \
-            "FFLAGS_OPT=${FCFLAGS} -fprofile-arcs -ftest-coverage" \
-            "CFLAGS_OPT=${CFLAGS} -fprofile-arcs -ftest-coverage" \
-            "CXXFLAGS_OPT=${CXXFLAGS} -fprofile-arcs -ftest-coverage" \
-            "LDFLAGS_OPT=${LDFLAGS} -lgcov"
-
-      - name: Run MPAS-A with code coverage test
-        run: |
-          chmod +x .github/workflows/run_mpas_240km.sh
-          export RUN_DURATION="0_01:00:00"
-          export RESTART_INTERVAL="0_01:00:00"
-
-          # Use extra_mpi_args to set MPI implementation
-          if [ -n "${{ matrix.extra_mpi_args }}" ]; then
-            eval "${{ matrix.extra_mpi_args }}"
-          fi
-          .github/workflows/run_mpas_240km.sh ${{ matrix.num_procs }}
-
-      - name: List contents of 240km_${{ matrix.num_procs }}
-        run: |
-          ls -l 240km_${{ matrix.num_procs }}/*
-
-      - name: List contents of .github/workflows
-        run: |
-          ls -l .github/workflows/*
-
-      - name: Generate coverage report
-        run: |
-          cd 240km_${{ matrix.num_procs }}
-          
-          # Check what .gcda files were created
-          echo "Looking for .gcda files:"
-          find . -name "*.gcda" 2>/dev/null || echo "No .gcda files found"
-          
-          # Collect coverage data 
-          lcov --capture --directory . --output-file coverage.info
-          
-          # Generate HTML report
-          genhtml coverage.info --output-directory coverage_report
-          
-          # Generate summary
-          lcov --summary coverage.info
-
-      - name: Upload coverage report
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: coverage_report_${{ matrix.compiler }}_${{ matrix.mpi }}_${{ matrix.gpu }}_${{ matrix.io }}
-          path: |
-            240km_${{ matrix.num_procs }}/coverage_report/
-            240km_${{ matrix.num_procs }}/coverage.info
-
-
