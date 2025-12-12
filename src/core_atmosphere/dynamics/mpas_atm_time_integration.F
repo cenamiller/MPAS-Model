@@ -5306,7 +5306,7 @@ module atm_time_integration
       !$acc loop gang worker
       do iCell=cellStart,cellEnd
 
-         !$acc loop vector
+         !$acc loop vector independent
          do k=1,nVertLevels
             h_divergence(k,iCell) = 0.0_RKIND
          end do
@@ -5316,21 +5316,14 @@ module atm_time_integration
             iEdge = edgesOnCell(i,iCell)
             edge_sign = edgesOnCell_sign(i,iCell) * dvEdge(iEdge)
 !DIR$ IVDEP
-            !$acc loop vector
+            !$acc loop vector independent
             do k=1,nVertLevels
                h_divergence(k,iCell) = h_divergence(k,iCell) + edge_sign * ru(k,iEdge)
             end do
          end do
-      end do
-      !$acc end parallel
 
-      ! compute horiontal mass-flux divergence, add vertical mass flux divergence to complete tend_rho
-
-      !$acc parallel default(present)
-      !$acc loop gang worker
-      do iCell = cellStart,cellEnd
          r = invAreaCell(iCell)
-         !$acc loop vector
+         !$acc loop vector independent
          do k = 1,nVertLevels
             h_divergence(k,iCell) = h_divergence(k,iCell) * r
          end do
@@ -5461,16 +5454,8 @@ module atm_time_integration
 
          ! del^4 horizontal filter.  We compute this as del^2 ( del^2 (u) ).
          ! First, storage to hold the result from the first del^2 computation.
-
-         !$acc parallel default(present)
-         !$acc loop gang worker
-         do iEdge = edgeStart, edgeEnd
-            !$acc loop vector
-            do k = 1, nVertLevels
-               delsq_u(k,iEdge) = 0.0_RKIND
-            end do
-         end do
-         !$acc end parallel
+         ! Fused kernel: Initialize delsq_u and compute first del^2 in single kernel
+         ! to reduce launch overhead and improve data locality.
 
          !$acc parallel default(present)
          !$acc loop gang worker
@@ -5485,6 +5470,9 @@ module atm_time_integration
 !DIR$ IVDEP
             !$acc loop vector
             do k=1,nVertLevels
+
+               ! Initialize delsq_u for this edge and level
+               delsq_u(k,iEdge) = 0.0_RKIND
 
                ! Compute diffusion, computed as \nabla divergence - k \times \nabla vorticity
                !                    only valid for h_mom_eddy_visc4 == constant
